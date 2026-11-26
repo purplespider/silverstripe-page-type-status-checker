@@ -155,6 +155,11 @@ class PageTypeTesterTask extends BuildTask
         $liveDomain = $input->getOption('live-domain') ?? ($_GET['live-domain'] ?? '');
         $liveDomain = rtrim($liveDomain, '/'); // Remove trailing slash if present
 
+        // The server-side checks are for the CLI report only. In the browser the page's
+        // JavaScript checks every link with the admin's session, so running them here as
+        // well would only delay the page and hit max_execution_time on larger sites.
+        $serverChecks = Director::is_cli();
+
         $cliFailures = [];
         $cliPassed = 0;
         $cliFailed = 0;
@@ -269,86 +274,89 @@ class PageTypeTesterTask extends BuildTask
                     . "<td class='ptl-example-cell'><span class='ptl-title'>{$page->Title}</span><span class='ptl-url'>{$pageUrl}</span></td>"
                     . "</tr>";
 
-                // CLI output: check URLs and show status
-                $draftOnlyCount = $totalCount - $liveCount;
-                $output->writeForAnsi("<info>{$shortClass}</info> ({$liveCount} + {$draftOnlyCount}):");
+                // Server-side checks (CLI only)
+                if ($serverChecks) {
+                    // CLI output: check URLs and show status
+                    $draftOnlyCount = $totalCount - $liveCount;
+                    $output->writeForAnsi("<info>{$shortClass}</info> ({$liveCount} + {$draftOnlyCount}):");
 
-                // Check frontend URL
-                $cliChecked++;
-                $frontendStatus = $this->checkUrl($frontendLink);
-                $frontendExpected = ($shortClass === 'ErrorPage') ? [404, 500] : [200];
-                $frontendOk = in_array($frontendStatus, $frontendExpected);
-                if ($frontendOk) {
-                    $cliPassed++;
-                    $output->writeForAnsi("\n  <fg=green>✓</> Frontend: {$frontendLink} [{$frontendStatus}]");
-                } else {
-                    $cliFailed++;
-                    $statusLabel = $frontendStatus ?: 'ERR';
-                    $output->writeForAnsi("\n  <fg=red>✗</> Frontend: {$frontendLink} [{$statusLabel}]");
-                    $cliFailures[] = [
-                        'type' => 'Frontend',
-                        'pageType' => $shortClass,
-                        'url' => $frontendLink,
-                        'status' => $statusLabel,
-                    ];
-                }
-
-                // Check CMS URL
-                $cliChecked++;
-                $cmsStatus = $this->checkUrl($cmsLink);
-                $cmsOk = $cmsStatus === 200;
-                if ($cmsOk) {
-                    $cliPassed++;
-                    $output->writeForAnsi("\n  <fg=green>✓</> CMS: {$cmsLink} [{$cmsStatus}]");
-                } else {
-                    $cliFailed++;
-                    $statusLabel = $cmsStatus ?: 'ERR';
-                    $output->writeForAnsi("\n  <fg=red>✗</> CMS: {$cmsLink} [{$statusLabel}]");
-                    $cliFailures[] = [
-                        'type' => 'CMS',
-                        'pageType' => $shortClass,
-                        'url' => $cmsLink,
-                        'status' => $statusLabel,
-                    ];
-                }
-
-                // Check allowed_actions URLs unless skipped
-                if (!$skipActions && !empty($allowedActions)) {
-                    // Fetch the frontend page HTML to find action links
-                    $pageResponse = $this->fetchUrl($frontendLink);
-                    if ($pageResponse['body']) {
-                        $actionLinks = $this->findActionLinksInHtml($pageResponse['body'], $allowedActions, $frontendLink, $baseURL);
-                        foreach ($allowedActions as $action) {
-                            if (isset($actionLinks[$action])) {
-                                $cliChecked++;
-                                $actionStatus = $this->checkUrl($actionLinks[$action]);
-                                $actionOk = $actionStatus === 200;
-                                if ($actionOk) {
-                                    $cliPassed++;
-                                    $output->writeForAnsi("\n  <fg=green>✓</> Action /{$action}: {$actionLinks[$action]} [{$actionStatus}]");
-                                } else {
-                                    $cliFailed++;
-                                    $statusLabel = $actionStatus ?: 'ERR';
-                                    $output->writeForAnsi("\n  <fg=red>✗</> Action /{$action}: {$actionLinks[$action]} [{$statusLabel}]");
-                                    $cliFailures[] = [
-                                        'type' => "Action /{$action}",
-                                        'pageType' => $shortClass,
-                                        'url' => $actionLinks[$action],
-                                        'status' => $statusLabel,
-                                    ];
-                                }
-                            } else {
-                                $output->writeForAnsi("\n  <fg=yellow>?</> Action /{$action}: <comment>not found on page</comment>");
-                            }
-                        }
+                    // Check frontend URL
+                    $cliChecked++;
+                    $frontendStatus = $this->checkUrl($frontendLink);
+                    $frontendExpected = ($shortClass === 'ErrorPage') ? [404, 500] : [200];
+                    $frontendOk = in_array($frontendStatus, $frontendExpected);
+                    if ($frontendOk) {
+                        $cliPassed++;
+                        $output->writeForAnsi("\n  <fg=green>✓</> Frontend: {$frontendLink} [{$frontendStatus}]");
                     } else {
-                        $output->writeForAnsi("\n  <fg=yellow>?</> Actions: <comment>could not fetch page HTML to find action links</comment>");
+                        $cliFailed++;
+                        $statusLabel = $frontendStatus ?: 'ERR';
+                        $output->writeForAnsi("\n  <fg=red>✗</> Frontend: {$frontendLink} [{$statusLabel}]");
+                        $cliFailures[] = [
+                            'type' => 'Frontend',
+                            'pageType' => $shortClass,
+                            'url' => $frontendLink,
+                            'status' => $statusLabel,
+                        ];
                     }
-                } elseif ($skipActions && !empty($allowedActions)) {
-                    $output->writeForAnsi("\n  <comment>Actions skipped: " . implode(', ', $allowedActions) . "</comment>");
-                }
 
-                $output->writeForAnsi("\n");
+                    // Check CMS URL
+                    $cliChecked++;
+                    $cmsStatus = $this->checkUrl($cmsLink);
+                    $cmsOk = $cmsStatus === 200;
+                    if ($cmsOk) {
+                        $cliPassed++;
+                        $output->writeForAnsi("\n  <fg=green>✓</> CMS: {$cmsLink} [{$cmsStatus}]");
+                    } else {
+                        $cliFailed++;
+                        $statusLabel = $cmsStatus ?: 'ERR';
+                        $output->writeForAnsi("\n  <fg=red>✗</> CMS: {$cmsLink} [{$statusLabel}]");
+                        $cliFailures[] = [
+                            'type' => 'CMS',
+                            'pageType' => $shortClass,
+                            'url' => $cmsLink,
+                            'status' => $statusLabel,
+                        ];
+                    }
+
+                    // Check allowed_actions URLs unless skipped
+                    if (!$skipActions && !empty($allowedActions)) {
+                        // Fetch the frontend page HTML to find action links
+                        $pageResponse = $this->fetchUrl($frontendLink);
+                        if ($pageResponse['body']) {
+                            $actionLinks = $this->findActionLinksInHtml($pageResponse['body'], $allowedActions, $frontendLink, $baseURL);
+                            foreach ($allowedActions as $action) {
+                                if (isset($actionLinks[$action])) {
+                                    $cliChecked++;
+                                    $actionStatus = $this->checkUrl($actionLinks[$action]);
+                                    $actionOk = $actionStatus === 200;
+                                    if ($actionOk) {
+                                        $cliPassed++;
+                                        $output->writeForAnsi("\n  <fg=green>✓</> Action /{$action}: {$actionLinks[$action]} [{$actionStatus}]");
+                                    } else {
+                                        $cliFailed++;
+                                        $statusLabel = $actionStatus ?: 'ERR';
+                                        $output->writeForAnsi("\n  <fg=red>✗</> Action /{$action}: {$actionLinks[$action]} [{$statusLabel}]");
+                                        $cliFailures[] = [
+                                            'type' => "Action /{$action}",
+                                            'pageType' => $shortClass,
+                                            'url' => $actionLinks[$action],
+                                            'status' => $statusLabel,
+                                        ];
+                                    }
+                                } else {
+                                    $output->writeForAnsi("\n  <fg=yellow>?</> Action /{$action}: <comment>not found on page</comment>");
+                                }
+                            }
+                        } else {
+                            $output->writeForAnsi("\n  <fg=yellow>?</> Actions: <comment>could not fetch page HTML to find action links</comment>");
+                        }
+                    } elseif ($skipActions && !empty($allowedActions)) {
+                        $output->writeForAnsi("\n  <comment>Actions skipped: " . implode(', ', $allowedActions) . "</comment>");
+                    }
+
+                    $output->writeForAnsi("\n");
+                }
             } else {
                 // Build action links note for pages with no instances
                 $actionsNote = '';
@@ -452,63 +460,69 @@ class PageTypeTesterTask extends BuildTask
             ];
             $adminLinks[] = $settingsUrl;
 
-            // CLI output for admin sections
-            $output->writeForAnsi("\n<comment>Checking admin sections...</comment>\n\n");
-            foreach ($adminRows as $adminRow) {
-                $output->writeForAnsi("<info>{$adminRow['name']}</info> ({$adminRow['type']}):");
+            // Server-side checks of admin sections (CLI only)
+            if ($serverChecks) {
+                // CLI output for admin sections
+                $output->writeForAnsi("\n<comment>Checking admin sections...</comment>\n\n");
+                foreach ($adminRows as $adminRow) {
+                    $output->writeForAnsi("<info>{$adminRow['name']}</info> ({$adminRow['type']}):");
 
-                $cliChecked++;
-                $adminStatus = $this->checkUrl($adminRow['url']);
-                if ($adminStatus === 200) {
-                    $cliPassed++;
-                    $output->writeForAnsi("\n  <fg=green>✓</> Section: {$adminRow['url']} [{$adminStatus}]");
-                } else {
-                    $cliFailed++;
-                    $statusLabel = $adminStatus ?: 'ERR';
-                    $output->writeForAnsi("\n  <fg=red>✗</> Section: {$adminRow['url']} [{$statusLabel}]");
-                    $cliFailures[] = [
-                        'type' => $adminRow['type'],
-                        'pageType' => $adminRow['name'],
-                        'url' => $adminRow['url'],
-                        'status' => $statusLabel,
-                    ];
-                }
-
-                foreach ($adminRow['editLinks'] as $editLink) {
                     $cliChecked++;
-                    $editStatus = $this->checkUrl($editLink['url']);
-                    if ($editStatus === 200) {
+                    $adminStatus = $this->checkUrl($adminRow['url']);
+                    if ($adminStatus === 200) {
                         $cliPassed++;
-                        $output->writeForAnsi("\n  <fg=green>✓</> Edit {$editLink['name']}: {$editLink['url']} [{$editStatus}]");
+                        $output->writeForAnsi("\n  <fg=green>✓</> Section: {$adminRow['url']} [{$adminStatus}]");
                     } else {
                         $cliFailed++;
-                        $statusLabel = $editStatus ?: 'ERR';
-                        $output->writeForAnsi("\n  <fg=red>✗</> Edit {$editLink['name']}: {$editLink['url']} [{$statusLabel}]");
+                        $statusLabel = $adminStatus ?: 'ERR';
+                        $output->writeForAnsi("\n  <fg=red>✗</> Section: {$adminRow['url']} [{$statusLabel}]");
                         $cliFailures[] = [
-                            'type' => 'Edit Form',
-                            'pageType' => $adminRow['name'] . ' / ' . $editLink['name'],
-                            'url' => $editLink['url'],
+                            'type' => $adminRow['type'],
+                            'pageType' => $adminRow['name'],
+                            'url' => $adminRow['url'],
                             'status' => $statusLabel,
                         ];
                     }
-                }
 
-                $output->writeForAnsi("\n");
+                    foreach ($adminRow['editLinks'] as $editLink) {
+                        $cliChecked++;
+                        $editStatus = $this->checkUrl($editLink['url']);
+                        if ($editStatus === 200) {
+                            $cliPassed++;
+                            $output->writeForAnsi("\n  <fg=green>✓</> Edit {$editLink['name']}: {$editLink['url']} [{$editStatus}]");
+                        } else {
+                            $cliFailed++;
+                            $statusLabel = $editStatus ?: 'ERR';
+                            $output->writeForAnsi("\n  <fg=red>✗</> Edit {$editLink['name']}: {$editLink['url']} [{$statusLabel}]");
+                            $cliFailures[] = [
+                                'type' => 'Edit Form',
+                                'pageType' => $adminRow['name'] . ' / ' . $editLink['name'],
+                                'url' => $editLink['url'],
+                                'status' => $statusLabel,
+                            ];
+                        }
+                    }
+
+                    $output->writeForAnsi("\n");
+                }
             }
         }
 
         $adminLinksJson = json_encode($adminLinks);
         $adminEditLinksJson = json_encode($adminEditLinks);
 
-        // CLI summary with grouped failures
-        if (!empty($cliFailures)) {
-            $output->writeForAnsi("\n<fg=red;options=bold>FAILED URLs ({$cliFailed}):</>\n");
-            foreach ($cliFailures as $failure) {
-                $output->writeForAnsi("  <fg=red>✗</> <options=bold>{$failure['pageType']}</> {$failure['type']}: {$failure['url']} <fg=red>[{$failure['status']}]</>\n");
+        // Summary of the server-side checks (CLI only)
+        if ($serverChecks) {
+            // CLI summary with grouped failures
+            if (!empty($cliFailures)) {
+                $output->writeForAnsi("\n<fg=red;options=bold>FAILED URLs ({$cliFailed}):</>\n");
+                foreach ($cliFailures as $failure) {
+                    $output->writeForAnsi("  <fg=red>✗</> <options=bold>{$failure['pageType']}</> {$failure['type']}: {$failure['url']} <fg=red>[{$failure['status']}]</>\n");
+                }
             }
-        }
 
-        $output->writeForAnsi("\n<options=bold>Results:</> <fg=green>{$cliPassed} passed</>, <fg=red>{$cliFailed} failed</> ({$cliChecked} checked)\n");
+            $output->writeForAnsi("\n<options=bold>Results:</> <fg=green>{$cliPassed} passed</>, <fg=red>{$cliFailed} failed</> ({$cliChecked} checked)\n");
+        }
 
         // HTML output with Open All buttons
         $cmsLinksJson = json_encode($cmsLinks);
