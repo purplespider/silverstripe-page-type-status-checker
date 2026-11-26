@@ -226,7 +226,13 @@ class PageTypeTesterTask extends BuildTask
         $cliReport = new CliReport($checker, $actionFinder, $skipActions);
         $cliReport->setQuiet($json);
         $cliReport->setLogin($login);
-        $cliReport->render($output, $rows, $blockRows, $adminSections, $skipAdmin);
+
+        // The server-side checks are for the CLI report only. In the browser the page's
+        // JavaScript checks every link with the admin's session, so running them here as
+        // well would only delay the page and hit max_execution_time on larger sites.
+        if (!$this->getHttpRequest()) {
+            $cliReport->render($output, $rows, $blockRows, $adminSections, $skipAdmin);
+        }
 
         if ($json) {
             $output->write(
